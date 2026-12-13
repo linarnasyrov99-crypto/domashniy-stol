@@ -1,15 +1,35 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const key = 'home-poker-ledger-v1';
+const rosterKey = 'home-poker-players-v1';
 const money = n => n.toLocaleString('ru-RU') + ' ₽';
+const signedMoney = n => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('ru-RU') + ' ₽';
 const date = t => new Date(t).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fold = s => String(s).trim().normalize('NFC').toLocaleLowerCase('ru');
 const types = {join:'Вход',buy:'Докуп',exit:'Выход',back:'Возврат'};
 const id = () => crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+Math.random().toString(36).slice(2);
 const sum = (events, payout) => events.filter(e=>(e.type==='exit')===payout).reduce((n,e)=>n+e.amount,0);
 const balance = events => sum(events,false)-sum(events,true);
 const active = events => events.length>0 && events.at(-1).type!=='exit';
 const amountOK = (n,min) => Number.isSafeInteger(n)&&n>=min&&n<=1000000000;
+const plural = (n, one, few, many) => {
+  const a = Math.abs(n) % 100, b = a % 10;
+  if (a > 10 && a < 20) return n + ' ' + many;
+  if (b === 1) return n + ' ' + one;
+  if (b >= 2 && b <= 4) return n + ' ' + few;
+  return n + ' ' + many;
+};
+const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+function monthKey(iso){
+  const d = new Date(iso);
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+}
+function monthLabel(ym){
+  if (ym === 'all') return 'Всё время';
+  const [y, m] = ym.split('-').map(Number);
+  return (MONTHS[m - 1] || ym) + ' ' + y;
+}
 function valid(games){
   if(!Array.isArray(games))return false;
   const ids=new Set();
@@ -26,7 +46,40 @@ function valid(games){
     });
   });
 }
-let games=[], selected, historyView=false, onSubmit, timer;
+function validPlayers(list){
+  if(!Array.isArray(list))return false;
+  const ids=new Set(), names=new Set();
+  return list.every(p=>{
+    if(!p || typeof p.id!=='string' || !p.id || typeof p.name!=='string' || !p.name.trim())return false;
+    const f=fold(p.name);
+    if(ids.has(p.id) || names.has(f))return false;
+    ids.add(p.id);names.add(f);
+    return true;
+  });
+}
+function mergeRoster(gamesList, rosterList){
+  const out = [];
+  const seen = new Set();
+  for(const p of (Array.isArray(rosterList) ? rosterList : [])){
+    if(!p || typeof p.name !== 'string' || !p.name.trim()) continue;
+    const f = fold(p.name);
+    if(seen.has(f)) continue;
+    seen.add(f);
+    out.push({id: p.id || id(), name: p.name.trim(), created_at: p.created_at || new Date().toISOString()});
+  }
+  for(const g of gamesList){
+    for(const e of g.events){
+      const f = fold(e.player);
+      if(!seen.has(f)){
+        seen.add(f);
+        out.push({id: id(), name: e.player.trim(), created_at: e.time || new Date().toISOString()});
+      }
+    }
+  }
+  return out.sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+}
+
+let games=[], players=[], selected, view='table', ratingMonth='all', onSubmit, timer;
 const current = () => games.find(g=>g.id===selected);
 const button=(action,label,who='',cls='')=>'<button class="'+cls+'" data-act="'+action+'" data-who="'+esc(who)+'">'+esc(label)+'</button>';
 function notify(message){$('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3200)}
@@ -38,6 +91,7 @@ const online=location.hostname.endsWith('github.io');
 let credential='', rev=-1, shares={}, working=false, ready=false;
 const queueKey=()=> 'poker-v2-pending-'+credential;
 const status=text=>{$('sync').textContent=text};
+
 function initialise(){
   if(viewer || fragment.has('host')){
     credential=fragment.get(viewer?'view':'host');
@@ -64,10 +118,11 @@ async function pull(){
   const data=await r.json();
   const next=viewer?[data]:data.games;
   if(!valid(next))throw Error('Не удалось прочитать игру.');
-  const changed=viewer?JSON.stringify(games)!==JSON.stringify(next):rev!==data.rev;
+  const nextPlayers=viewer?[]:mergeRoster(next, data.players);
+  const changed=viewer?JSON.stringify(games)!==JSON.stringify(next):(rev!==data.rev || JSON.stringify(players)!==JSON.stringify(nextPlayers));
   if(changed){
     if(!viewer && rev>=0 && $('editor').open)$('editor').close();
-    games=next;rev=data.rev;shares=data.shares||{};
+    games=next;players=nextPlayers;rev=data.rev;shares=data.shares||{};
     if(!current())selected=games.at(-1)?.id;
     render();
   }
@@ -90,10 +145,15 @@ async function sync(){
   }catch(err){status(err.message.startsWith('Игра по')||err.message.startsWith('Стол изменился')?err.message:'Нет подтверждения сервера · повторяем подключение')}
   finally{working=false}
 }
-async function save(next){
-  if(!online){localStorage.setItem(key,JSON.stringify(next));games=next;return}
+async function save(nextGames, nextPlayers=players){
+  const mergedPlayers=mergeRoster(nextGames, nextPlayers);
+  if(!online){
+    localStorage.setItem(key,JSON.stringify(nextGames));
+    localStorage.setItem(rosterKey,JSON.stringify(mergedPlayers));
+    games=nextGames;players=mergedPlayers;return;
+  }
   if(viewer || !ready || working || localStorage.getItem(queueKey()))throw Error('Дождись синхронизации.');
-  const pending={op:crypto.randomUUID(),rev,games:next};
+  const pending={op:crypto.randomUUID(),rev,games:nextGames,players:mergedPlayers};
   localStorage.setItem(queueKey(),JSON.stringify(pending));working=true;status('Сохраняем…');
   try{await deliver(pending)}
   catch(err){
@@ -117,9 +177,8 @@ function showLink(kind){
   $('shareURL').select();
 }
 // Within a balanced group of k players, k-1 direct payments always suffice.
-// Trying every distinct partner includes a partner in an optimal group.
-function minimumTransfers(players){
-  const amounts=players.map(p=>p.net);
+function minimumTransfers(playersList){
+  const amounts=playersList.map(p=>p.net);
   const memo=new Map();
   function search(path){
     const remaining=amounts.filter(Boolean);
@@ -127,9 +186,9 @@ function minimumTransfers(players){
     const debts=remaining.filter(x=>x<0).length;
     const lowerBound=Math.max(debts,remaining.length-debts);
     if(path.length+lowerBound>=best.length)return;
-    const key=remaining.sort((a,b)=>a-b).join(',');
-    if(memo.has(key)&&memo.get(key)<=path.length)return;
-    memo.set(key,path.length);
+    const keyStr=remaining.sort((a,b)=>a-b).join(',');
+    if(memo.has(keyStr)&&memo.get(keyStr)<=path.length)return;
+    memo.set(keyStr,path.length);
     const from=amounts.findIndex(x=>x<0);
     const partners=amounts.map((value,i)=>({value,i})).filter(p=>p.value>0);
     partners.sort((a,b)=>Math.abs(amounts[from]+a.value)-Math.abs(amounts[from]+b.value));
@@ -140,7 +199,7 @@ function minimumTransfers(players){
       const amount=Math.min(-amounts[from],value);
       amounts[from]+=amount;
       amounts[to]-=amount;
-      path.push({from:players[from].name,to:players[to].name,amount});
+      path.push({from:playersList[from].name,to:playersList[to].name,amount});
       search(path);
       path.pop();
       amounts[from]-=amount;
@@ -158,9 +217,93 @@ function settlement(rows){
   return '<section class="settlement"><h2>Кто кому переводит</h2>'+
     (lines?'<small>Минимум платежей — '+payments.length+'</small>'+lines:'<p>Все вышли в ноль. Переводов нет.</p>')+'</section>';
 }
+
+function drawRating(){
+  const months=[...new Set(games.map(g=>monthKey(g.time)))].sort().reverse();
+  if(ratingMonth!=='all' && !months.includes(ratingMonth)) ratingMonth='all';
+  const filtered = ratingMonth==='all' ? games : games.filter(g=>monthKey(g.time)===ratingMonth);
+
+  const stats = new Map();
+  let totalInAll = 0;
+  let ongoingGames = 0;
+  let countedGames = 0;
+
+  for(const g of filtered){
+    const names = [...new Set(g.events.map(e=>e.player))];
+    if(!names.length) continue;
+    let gameHasFinished = false;
+    let gameHasLive = false;
+    for(const n of names){
+      const evs = g.events.filter(e=>e.player===n);
+      const isLive = active(evs);
+      if(isLive){ gameHasLive = true; continue; }
+      gameHasFinished = true;
+      const pin = sum(evs, false);
+      const pout = sum(evs, true);
+      const net = pout - pin;
+      totalInAll += pin;
+      const k = fold(n);
+      const cur = stats.get(k) || {name: n, games: 0, totalIn: 0, totalOut: 0, net: 0, wins: 0};
+      cur.name = n;
+      cur.games += 1;
+      cur.totalIn += pin;
+      cur.totalOut += pout;
+      cur.net += net;
+      if(net > 0) cur.wins += 1;
+      stats.set(k, cur);
+    }
+    if(gameHasFinished) countedGames += 1;
+    if(gameHasLive) ongoingGames += 1;
+  }
+
+  const ranked = [...stats.values()].sort((a,b)=> b.net - a.net || b.games - a.games || a.name.localeCompare(b.name,'ru'));
+  const leader = ranked.find(r=>r.net > 0);
+
+  const monthChips = ['all', ...months].map(ym =>
+    '<button class="chip'+(ratingMonth===ym?' active':'')+'" data-act="month" data-who="'+esc(ym)+'" aria-pressed="'+(ratingMonth===ym)+'">'+esc(monthLabel(ym))+'</button>'
+  ).join('');
+
+  const summaryHtml = '<section class="felt summary">'
+    + '<span>'+esc(monthLabel(ratingMonth))+'</span>'
+    + '<b>'+esc(plural(countedGames, 'игра', 'игры', 'игр'))+'</b>'
+    + '<p>Оборот '+money(totalInAll)+(leader ? ' · Лидер: '+esc(leader.name)+' ('+signedMoney(leader.net)+')' : '')+'</p>'
+    + '</section>';
+
+  const liveNote = ongoingGames
+    ? '<p class="sub rating-note">'+esc(plural(ongoingGames,'игра','игры','игр'))+' ещё идёт — активные игроки попадут в рейтинг после выхода.</p>'
+    : '';
+
+  const rowsHtml = ranked.length
+    ? '<div class="rating-list">' + ranked.map((r, i) => {
+        const cls = r.net > 0 ? 'pos' : r.net < 0 ? 'neg' : 'zero';
+        const rankCls = i < 3 && r.net > 0 ? 'rank top' : 'rank';
+        return '<div class="rating-row">'
+          + '<span class="'+rankCls+'">'+(i+1)+'</span>'
+          + '<div class="rating-info"><strong>'+esc(r.name)+'</strong><small>'+esc(plural(r.games,'игра','игры','игр'))+' · внесено '+money(r.totalIn)+(r.wins?' · '+r.wins+' в плюсе':'')+'</small></div>'
+          + '<strong class="'+cls+'">'+signedMoney(r.net)+'</strong>'
+          + '</div>';
+      }).join('') + '</div>'
+    : '<p class="empty">За этот период пока нет завершённых результатов.</p>';
+
+  const rosterHtml = players.length
+    ? '<div class="roster-chips">' + players.map(p =>
+        '<button class="roster-chip" data-act="rename-roster" data-who="'+esc(p.id)+'" title="Переименовать во всех играх">'+esc(p.name)+' <span aria-hidden="true">✎</span></button>'
+      ).join('') + '</div>'
+    : '<p class="empty">Постоянных игроков пока нет. Они появятся автоматически или по кнопке «Добавить».</p>';
+
+  return '<div class="row"><h1>Рейтинг</h1></div>'
+    + '<div class="filter-bar" role="group" aria-label="Фильтр по месяцам">'+monthChips+'</div>'
+    + summaryHtml
+    + liveNote
+    + '<section><div class="row"><h2>Общий зачёт</h2></div>'+rowsHtml+'</section>'
+    + '<section><div class="row"><h2>Постоянные игроки · '+players.length+'</h2>'+button('add-roster','+ Игрок','','primary')+'</div>'+rosterHtml+'</section>';
+}
+
 function draw(){
+  if(view==='rating') return drawRating();
+  if(view==='history') return '<div class="row"><h1>История игр</h1>'+button('new','Новая сессия')+'</div><section>'+(games.length?[...games].reverse().map(s=>'<div class="entry"><div><strong>'+esc(s.name)+'</strong><small>'+date(s.time)+' · Внесено '+money(sum(s.events,false))+'</small></div>'+button('open','Открыть',s.id)+'</div>').join(''):'<p>Здесь появятся сыгранные сессии.</p>')+'</section><section class="backups"><h2>Копия истории</h2><div class="actions">'+button('export','Скачать копию данных')+button('import','Загрузить копию')+'</div></section>';
+
   const g=current();
-  if(historyView)return '<div class="row"><h1>История игр</h1>'+button('new','Новая сессия')+'</div><section>'+(games.length?[...games].reverse().map(s=>'<div class="entry"><div><strong>'+esc(s.name)+'</strong><small>'+date(s.time)+' · Внесено '+money(sum(s.events,false))+'</small></div>'+button('open','Открыть',s.id)+'</div>').join(''):'<p>Здесь появятся сыгранные сессии.</p>')+'</section><section class="backups"><h2>Копия истории</h2><div class="actions">'+button('export','Скачать копию данных')+button('import','Загрузить копию')+'</div></section>';
   if(!g)return '<section class="felt empty"><h1>Домашняя игра</h1><p>Создай сессию, чтобы записывать взносы и считать фишки за столом.</p>'+button('new','Создать сессию')+'</section>';
   const names=[...new Set(g.events.map(e=>e.player))];
   const rows=names.map(n=>({n,events:g.events.filter(e=>e.player===n)})).sort((a,b)=>Number(active(b.events))-Number(active(a.events)));
@@ -174,7 +317,6 @@ function draw(){
       : button('back','Вернуть за стол',n);
     const displayName=viewer?esc(n):'<button class="player-name" data-act="rename" data-who="'+esc(n)+'" aria-label="Изменить имя: '+esc(n)+'">'+esc(n)+' <span aria-hidden="true">✎</span></button>';
     return '<article class="card"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+total+'</div>'+(viewer?'':'<div class="actions">'+controls+'</div>')+'</article>';
-
   }).join('');
   const journal=g.events.map((e,index)=>{
     const remove=!viewer && e.type==='buy' ? '<button class="icon-remove" data-act="remove-buy" data-who="'+index+'" aria-label="Удалить докуп" title="Удалить докуп">×</button>' : '';
@@ -183,15 +325,16 @@ function draw(){
   const left=balance(g.events), live=rows.filter(r=>active(r.events)).length;
   return '<div class="row"><div><small>'+date(g.time)+'</small><h1>'+esc(g.name)+'</h1></div>'+button('new','Новая сессия')+'</div><section class="felt"><span>Сейчас в игре</span><b>'+money(left)+'</b><p>Внесено '+money(sum(g.events,false))+' · Выплачено '+money(sum(g.events,true))+'</p></section>'+(names.length&&!live?'<p><strong>'+(left===0?'Стол сошёлся.':'Расхождение '+money(left)+'. Проверь взносы и выплаты.')+'</strong></p>':'')+(names.length && !live && left===0 ? settlement(rows) : '')+'<section><div class="row"><h2>Игроки · '+live+' за столом</h2>'+button('join','Добавить игрока','','primary')+'</div>'+(cards||'<p class="empty">Добавь первого игрока и его взнос.</p>')+'</section><section><div class="row"><h2>Журнал</h2>'+(journal?button('undo','Отменить последнюю'):'')+'</div>'+(journal?'<div class="journal-list">'+journal+'</div>':'<p class="empty">Здесь появятся входы, докупы и выходы.</p>')+'</section>';
 }
+
 function render(){
   $('app').innerHTML=draw();
   if(viewer){
     document.querySelector('nav').hidden=true;
     $('app').querySelectorAll('button').forEach(b=>b.remove());
   }else if(online){
-    $('app').insertAdjacentHTML('beforeend','<div class="actions">'+(current()&&!historyView?button('share','Ссылка для игроков'):'')+button('host','Личная ссылка ведущего')+'</div>');
+    $('app').insertAdjacentHTML('beforeend','<div class="actions">'+(current()&&view==='table'?button('share','Ссылка для игроков'):'')+button('host','Личная ссылка ведущего')+'</div>');
   }
-  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.act===(historyView?'history':'table')?'page':'false'));
+  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.act===view?'page':'false'));
 }
 const field=(name,label,value='',numeric=false,min=1)=>'<label>'+label+'<input name="'+name+'" required '+(numeric?'type="number" inputmode="numeric" step="1" min="'+min+'" max="1000000000"':'maxlength="60"')+' value="'+esc(value)+'"></label>';
 function modal(title,html,run){
@@ -205,35 +348,64 @@ async function record(type,player,amount){
   const events=[...g.events,{type,player,amount,time:new Date().toISOString()}];
   const next=games.map(s=>s===g?{...g,events}:s);
   if(!valid(next))throw Error('Проверь имя и состояние игрока.');
-  await save(next);render();notify(types[type]+' · '+player+' · '+money(amount));
+  await save(next, players);render();notify(types[type]+' · '+player+' · '+money(amount));
 }
 async function act(a,who){
   const g=current();
   if(viewer)return;
   if(a==='host'||a==='share')return showLink(a);
-  if(a==='history'||a==='table'||a==='open'){historyView=a==='history';if(a==='open')selected=who;render();window.scrollTo(0,0);return}
+  if(a==='month'){ratingMonth=who;render();return}
+  if(a==='history'||a==='table'||a==='rating'||a==='open'){
+    view = a==='open' ? 'table' : a;
+    if(a==='open') selected=who;
+    render();window.scrollTo(0,0);return;
+  }
   if(a==='new')return modal('Новая сессия',field('name','Название','Игра '+(games.length+1))+field('unit','Обычный докуп, ₽',500,true),async f=>{
     const name=f.get('name').trim(),unit=Number(f.get('unit'));if(!name||!amountOK(unit,1))throw Error('Проверь название и сумму.');
     const game={id:id(),name,unit,time:new Date().toISOString(),events:[]};
-    await save([...games,game]);selected=game.id;historyView=false;render();
+    await save([...games,game], players);selected=game.id;view='table';render();
   });
   if(a==='export'){
-    const url=URL.createObjectURL(new Blob([JSON.stringify(games,null,2)],{type:'application/json'}));
+    const payload = {version: 2, games, players};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
     const link=document.createElement('a');link.href=url;link.download='poker-history.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;
   }
   if(a==='import')return $('file').click();
+  if(a==='add-roster'){
+    return modal('Новый постоянный игрок',field('name','Имя или ник'),async f=>{
+      const name=f.get('name').trim();
+      if(!name)throw Error('Введи имя игрока.');
+      if(players.some(p=>fold(p.name)===fold(name)))throw Error('Такой игрок уже есть в базе.');
+      const nextPlayers=[...players,{id:id(),name,created_at:new Date().toISOString()}];
+      await save(games, nextPlayers);render();notify('Игрок добавлен в базу');
+    });
+  }
+  if(a==='rename-roster'){
+    const target=players.find(p=>p.id===who);
+    if(!target)return;
+    return modal('Переименовать игрока','<p class="sub">Имя обновится в базе и во всех сыгранных играх.</p>'+field('name','Новое имя',target.name),async f=>{
+      const name=f.get('name').trim();
+      if(!name)throw Error('Введи имя игрока.');
+      if(name===target.name)return;
+      if(players.some(p=>p.id!==target.id && fold(p.name)===fold(name)))throw Error('Это имя уже занято.');
+      const oldFold=fold(target.name);
+      const nextPlayers=players.map(p=>p.id===target.id?{...p,name}:p);
+      const nextGames=games.map(s=>({...s,events:s.events.map(e=>fold(e.player)===oldFold?{...e,player:name}:e)}));
+      await save(nextGames, nextPlayers);render();notify('Имя обновлено везде');
+    });
+  }
   if(a==='rename'){
     return modal('Изменить имя',field('name','Имя или ник',who),async f=>{
       if(current()!==g)throw Error('Игра изменилась. Открой карточку заново.');
       const name=f.get('name').trim();
       if(!name)throw Error('Введи имя игрока.');
       if(name===who)return;
-      const folded=name.normalize('NFC').toLocaleLowerCase('ru');
-      if(g.events.some(e=>e.player!==who && e.player.normalize('NFC').toLocaleLowerCase('ru')===folded)){
+      const folded=fold(name);
+      if(g.events.some(e=>e.player!==who && fold(e.player)===folded)){
         throw Error('Это имя уже занято в этой игре.');
       }
       const events=g.events.map(e=>e.player===who?{...e,player:name}:e);
-      await save(games.map(s=>s===g?{...g,events}:s));
+      await save(games.map(s=>s===g?{...g,events}:s), players);
       render();notify('Имя изменено');
     });
   }
@@ -244,7 +416,7 @@ async function act(a,who){
     modal('Удалить докуп?','<p>'+esc(event.player)+' · '+money(event.amount)+'</p><p>'+date(event.time)+'</p>',async()=>{
       if(current()!==g)throw Error('Игра изменилась. Открой журнал заново.');
       const events=g.events.filter((_,i)=>i!==index);
-      await save(games.map(s=>s===g?{...g,events}:s));
+      await save(games.map(s=>s===g?{...g,events}:s), players);
       render();notify('Докуп удалён');
     });
     $('form').querySelector('.primary').textContent='Удалить докуп';
@@ -253,26 +425,53 @@ async function act(a,who){
   if(a==='undo'){
     const last=g.events.at(-1);
     return modal('Отменить последнюю запись?','<p>'+esc(last.player)+' · '+types[last.type]+' · '+money(last.amount)+'</p>',async()=>{
-      await save(games.map(s=>s===g?{...g,events:g.events.slice(0,-1)}:s));render();
+      await save(games.map(s=>s===g?{...g,events:g.events.slice(0,-1)}:s), players);render();
     });
   }
   const join=a==='join',exit=a==='exit';
-  modal(join?'Новый игрок':types[a]+' · '+who,(join?field('name','Имя или ник'):'')+field('amount',exit?'Сколько забрал, ₽':a==='buy'?'Сумма докупа, ₽':'Взнос, ₽',exit?'':g.unit,true,exit?0:1),async f=>{
+  let pickerHtml='';
+  if(join && players.length){
+    const inGame = new Set(g.events.map(e=>fold(e.player)));
+    const available = players.filter(p=>!inGame.has(fold(p.name)));
+    if(available.length){
+      pickerHtml = '<div class="picker-block"><span class="picker-label">Выбрать из постоянных</span><div class="picker-chips">'
+        + available.map(p=>'<button type="button" class="pick-chip" data-pick="'+esc(p.name)+'">'+esc(p.name)+'</button>').join('')
+        + '</div></div>';
+    }
+  }
+  modal(join?'Новый игрок':types[a]+' · '+who, pickerHtml + (join?field('name','Или введи нового'):'') + field('amount',exit?'Сколько забрал, ₽':a==='buy'?'Сумма докупа, ₽':'Взнос, ₽',exit?'':g.unit,true,exit?0:1),async f=>{
     const n=join?f.get('name').trim():who;
-    if(join&&g.events.some(e=>e.player.toLocaleLowerCase()===n.toLocaleLowerCase()))throw Error('Такой игрок уже есть. Открой его карточку.');
+    if(join&&g.events.some(e=>fold(e.player)===fold(n)))throw Error('Такой игрок уже есть. Открой его карточку.');
     await record(a,n,Number(f.get('amount')));
   });
 }
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(b)try{await act(b.dataset.act,b.dataset.who)}catch(err){notify(err.message)}});
+
+document.addEventListener('click',async e=>{
+  const pick=e.target.closest('[data-pick]');
+  if(pick){
+    const input=$('fields').querySelector('input[name="name"]');
+    if(input){
+      input.value=pick.dataset.pick;
+      $('fields').querySelectorAll('.pick-chip').forEach(c=>c.classList.toggle('selected', c===pick));
+    }
+    return;
+  }
+  const b=e.target.closest('[data-act]');
+  if(b)try{await act(b.dataset.act,b.dataset.who)}catch(err){notify(err.message)}
+});
 $('form').onsubmit=async e=>{e.preventDefault();try{await onSubmit(new FormData(e.target));$('editor').close()}catch(err){$('error').textContent=err.message}};
 $('cancel').onclick=()=>$('editor').close();
 $('file').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   try{
-    const imported=JSON.parse(await file.text());
-    if(!valid(imported))throw Error();
-    modal('Загрузить копию?','<p>Сессий в файле — '+imported.length+'. Сессии с тем же номером записи будут восстановлены из копии. Остальные сохранятся.</p>',async()=>{
-      const merged=new Map(games.map(s=>[s.id,s]));imported.forEach(s=>merged.set(s.id,s));await save([...merged.values()]);render();notify('История загружена');
+    const parsed=JSON.parse(await file.text());
+    const importedGames = Array.isArray(parsed) ? parsed : parsed?.games;
+    const importedPlayers = Array.isArray(parsed) ? [] : (parsed?.players || []);
+    if(!valid(importedGames) || (importedPlayers.length && !validPlayers(importedPlayers)))throw Error();
+    modal('Загрузить копию?','<p>Сессий в файле — '+importedGames.length+'. Сессии с тем же номером записи будут восстановлены из копии. Остальные сохранятся.</p>',async()=>{
+      const merged=new Map(games.map(s=>[s.id,s]));importedGames.forEach(s=>merged.set(s.id,s));
+      const nextGames=[...merged.values()];
+      await save(nextGames, mergeRoster(nextGames, [...players, ...importedPlayers]));render();notify('История загружена');
     });
   }catch{notify('Файл не подходит. Выбери копию истории покера.')}
   e.target.value='';
@@ -286,5 +485,6 @@ if(online){
   }catch(err){status(err.message)}
 }else{
   games=JSON.parse(localStorage.getItem(key)||'[]');
+  players=mergeRoster(games, JSON.parse(localStorage.getItem(rosterKey)||'[]'));
   selected=games.at(-1)?.id;render();status('Локальная версия');
 }
