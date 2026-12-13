@@ -1,0 +1,26 @@
+{
+  "name": "Домашний стол — Покер",
+  "short_name": "Домашний стол",
+  "description": "Журнал домашней игры в покер: взносы, докупы, выплаты и сверка стола с телефона.",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#102e26",
+  "theme_color": "#102e26",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

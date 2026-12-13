@@ -177,7 +177,7 @@ function draw(){
 
   }).join('');
   const journal=g.events.map((e,index)=>{
-    const remove=!viewer && e.type==='buy' ? button('remove-buy','Удалить',index) : '';
+    const remove=!viewer && e.type==='buy' ? '<button class="icon-remove" data-act="remove-buy" data-who="'+index+'" aria-label="Удалить докуп" title="Удалить докуп">×</button>' : '';
     return '<div class="entry"><div><strong>'+esc(e.player)+'</strong><small>'+types[e.type]+' · '+date(e.time)+'</small></div><b>'+(e.type==='exit'?'−':'+')+money(e.amount)+'</b>'+remove+'</div>';
   }).reverse().join('');
   const left=balance(g.events), live=rows.filter(r=>active(r.events)).length;

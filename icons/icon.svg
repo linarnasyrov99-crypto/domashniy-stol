@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#225B4C"/>
+      <stop offset="100%" stop-color="#0D2921"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="10%" y1="5%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#FBF0D5"/>
+      <stop offset="48%" stop-color="#E5B96B"/>
+      <stop offset="100%" stop-color="#B67F2A"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#felt)"/>
+  <rect x="44" y="44" width="424" height="424" rx="76" fill="none" stroke="url(#gold)" stroke-width="6" opacity="0.75"/>
+  <rect x="62" y="62" width="388" height="388" rx="62" fill="none" stroke="#E8C078" stroke-width="2" opacity="0.3"/>
+  <circle cx="102" cy="102" r="9" fill="#E8C078" opacity="0.85"/>
+  <circle cx="410" cy="410" r="9" fill="#E8C078" opacity="0.85"/>
+  <path fill="url(#gold)" d="M256 112 C256 112 144 212 144 280 C144 328 180 356 218 356 C233 356 244 350 250 341 C246 369 231 389 202 402 L310 402 C281 389 266 369 262 341 C268 350 279 356 294 356 C332 356 368 328 368 280 C368 212 256 112 256 112 Z"/>
+</svg>
