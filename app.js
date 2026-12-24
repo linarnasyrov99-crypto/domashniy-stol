@@ -85,48 +85,60 @@ const button=(action,label,who='',cls='')=>'<button class="'+cls+'" data-act="'+
 function notify(message){$('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3200)}
 const api='https://poker.178-212-15-91.sslip.io';
 const fragment=new URLSearchParams(location.hash.slice(1));
-const viewer=fragment.has('view');
+const singleView=fragment.has('view');
 const ownerKey='poker-v2-owner';
 const online=location.hostname.endsWith('github.io');
 let credential='', rev=-1, shares={}, working=false, ready=false;
+const canEdit = () => !online || (!singleView && Boolean(credential));
 const queueKey=()=> 'poker-v2-pending-'+credential;
 const status=text=>{$('sync').textContent=text};
 
 function initialise(){
-  if(viewer || fragment.has('host')){
-    credential=fragment.get(viewer?'view':'host');
+  if(singleView || fragment.has('host')){
+    credential=fragment.get(singleView?'view':'host');
     if(!/^[a-f0-9]{64}$/.test(credential))throw Error('Некорректная ссылка.');
-    if(!viewer){
+    if(!singleView){
       localStorage.setItem(ownerKey,credential);
       window.history.replaceState(null,'',location.pathname);
     }
   }else{
-    credential=localStorage.getItem(ownerKey);
-    if(!credential){
-      credential=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
-      localStorage.setItem(ownerKey,credential);
-    }
+    const saved=localStorage.getItem(ownerKey)||'';
+    credential=/^[a-f0-9]{64}$/.test(saved)?saved:'';
   }
 }
 async function request(path,options={}){
-  return fetch(api+path,{...options,cache:'no-store',signal:AbortSignal.timeout(12000),
-    headers:{Authorization:(options.method==='PUT'?'Owner ':'Bearer ')+credential,...options.headers}});
+  const headers={...options.headers};
+  if(credential && path!=='/club' && path!=='/club/auth'){
+    headers.Authorization=(options.method==='PUT'?'Owner ':'Bearer ')+credential;
+  }
+  return fetch(api+path,{...options,cache:'no-store',signal:AbortSignal.timeout(12000),headers});
 }
 async function pull(){
-  const r=await request(viewer?'/view':'/owner');
-  if(!r.ok)throw Error(viewer&&r.status===404?'Игра по этой ссылке не найдена.':'Сервер временно недоступен.');
+  const path = singleView ? '/view' : (credential ? '/owner' : '/club');
+  const r=await request(path);
+  if(!r.ok)throw Error(singleView&&r.status===404?'Игра по этой ссылке не найдена.':'Сервер временно недоступен.');
   const data=await r.json();
-  const next=viewer?[data]:data.games;
+  // Auto-heal old devices that had an empty auto-generated owner token before club mode.
+  if(path==='/owner' && data.role==='other' && (!data.games || !data.games.length)){
+    localStorage.removeItem(ownerKey);
+    credential='';rev=-1;shares={};
+    return pull();
+  }
+  const next=singleView?[data]:data.games;
   if(!valid(next))throw Error('Не удалось прочитать игру.');
-  const nextPlayers=viewer?[]:mergeRoster(next, data.players);
-  const changed=viewer?JSON.stringify(games)!==JSON.stringify(next):(rev!==data.rev || JSON.stringify(players)!==JSON.stringify(nextPlayers));
+  const nextPlayers=singleView?[]:mergeRoster(next, data.players);
+  const nextRev=singleView?rev:data.rev;
+  const changed=singleView
+    ? JSON.stringify(games)!==JSON.stringify(next)
+    : (rev!==nextRev || JSON.stringify(players)!==JSON.stringify(nextPlayers) || !ready);
   if(changed){
-    if(!viewer && rev>=0 && $('editor').open)$('editor').close();
-    games=next;players=nextPlayers;rev=data.rev;shares=data.shares||{};
+    if(canEdit() && rev>=0 && $('editor').open)$('editor').close();
+    games=next;players=nextPlayers;rev=nextRev;shares=data.shares||{};
     if(!current())selected=games.at(-1)?.id;
     render();
   }
-  ready=true;status(viewer?'Только просмотр · обновляется онлайн':'Сохранено на сервере');
+  ready=true;
+  status(canEdit()?'Сохранено на сервере':'Просмотр клуба · обновляется онлайн');
 }
 async function deliver(pending){
   const r=await request('/owner',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pending)});
@@ -140,7 +152,7 @@ async function sync(){
   if(working)return;
   working=true;
   try{
-    const pending=!viewer && JSON.parse(localStorage.getItem(queueKey())||'null');
+    const pending=canEdit() && JSON.parse(localStorage.getItem(queueKey())||'null');
     if(pending)await deliver(pending);else await pull();
   }catch(err){status(err.message.startsWith('Игра по')||err.message.startsWith('Стол изменился')?err.message:'Нет подтверждения сервера · повторяем подключение')}
   finally{working=false}
@@ -152,7 +164,7 @@ async function save(nextGames, nextPlayers=players){
     localStorage.setItem(rosterKey,JSON.stringify(mergedPlayers));
     games=nextGames;players=mergedPlayers;return;
   }
-  if(viewer || !ready || working || localStorage.getItem(queueKey()))throw Error('Дождись синхронизации.');
+  if(!canEdit() || !ready || working || localStorage.getItem(queueKey()))throw Error('Дождись синхронизации.');
   const pending={op:crypto.randomUUID(),rev,games:nextGames,players:mergedPlayers};
   localStorage.setItem(queueKey(),JSON.stringify(pending));working=true;status('Сохраняем…');
   try{await deliver(pending)}
@@ -219,6 +231,7 @@ function settlement(rows){
 }
 
 function drawRating(){
+  const editable = canEdit();
   const months=[...new Set(games.map(g=>monthKey(g.time)))].sort().reverse();
   if(ratingMonth!=='all' && !months.includes(ratingMonth)) ratingMonth='all';
   const filtered = ratingMonth==='all' ? games : games.filter(g=>monthKey(g.time)===ratingMonth);
@@ -287,24 +300,27 @@ function drawRating(){
 
   const rosterHtml = players.length
     ? '<div class="roster-chips">' + players.map(p =>
-        '<button class="roster-chip" data-act="rename-roster" data-who="'+esc(p.id)+'" title="Переименовать во всех играх">'+esc(p.name)+' <span aria-hidden="true">✎</span></button>'
+        editable
+          ? '<button class="roster-chip" data-act="rename-roster" data-who="'+esc(p.id)+'" title="Переименовать во всех играх">'+esc(p.name)+' <span aria-hidden="true">✎</span></button>'
+          : '<span class="roster-chip">'+esc(p.name)+'</span>'
       ).join('') + '</div>'
-    : '<p class="empty">Постоянных игроков пока нет. Они появятся автоматически или по кнопке «Добавить».</p>';
+    : '<p class="empty">Постоянных игроков пока нет.</p>';
 
   return '<div class="row"><h1>Рейтинг</h1></div>'
     + '<div class="filter-bar" role="group" aria-label="Фильтр по месяцам">'+monthChips+'</div>'
     + summaryHtml
     + liveNote
     + '<section><div class="row"><h2>Общий зачёт</h2></div>'+rowsHtml+'</section>'
-    + '<section><div class="row"><h2>Постоянные игроки · '+players.length+'</h2>'+button('add-roster','+ Игрок','','primary')+'</div>'+rosterHtml+'</section>';
+    + '<section><div class="row"><h2>Постоянные игроки · '+players.length+'</h2>'+(editable?button('add-roster','+ Игрок','','primary'):'')+'</div>'+rosterHtml+'</section>';
 }
 
 function draw(){
+  const editable = canEdit();
   if(view==='rating') return drawRating();
-  if(view==='history') return '<div class="row"><h1>История игр</h1>'+button('new','Новая сессия')+'</div><section>'+(games.length?[...games].reverse().map(s=>'<div class="entry"><div><strong>'+esc(s.name)+'</strong><small>'+date(s.time)+' · Внесено '+money(sum(s.events,false))+'</small></div>'+button('open','Открыть',s.id)+'</div>').join(''):'<p>Здесь появятся сыгранные сессии.</p>')+'</section><section class="backups"><h2>Копия истории</h2><div class="actions">'+button('export','Скачать копию данных')+button('import','Загрузить копию')+'</div></section>';
+  if(view==='history') return '<div class="row"><h1>История игр</h1>'+(editable?button('new','Новая сессия'):'')+'</div><section>'+(games.length?[...games].reverse().map(s=>'<div class="entry"><div><strong>'+esc(s.name)+'</strong><small>'+date(s.time)+' · Внесено '+money(sum(s.events,false))+'</small></div>'+button('open','Открыть',s.id)+'</div>').join(''):'<p>Здесь появятся сыгранные сессии.</p>')+'</section>'+(editable?'<section class="backups"><h2>Копия истории</h2><div class="actions">'+button('export','Скачать копию данных')+button('import','Загрузить копию')+'</div></section>':'');
 
   const g=current();
-  if(!g)return '<section class="felt empty"><h1>Домашняя игра</h1><p>Создай сессию, чтобы записывать взносы и считать фишки за столом.</p>'+button('new','Создать сессию')+'</section>';
+  if(!g)return '<section class="felt empty"><h1>Домашняя игра</h1><p>Создай сессию, чтобы записывать взносы и считать фишки за столом.</p>'+(editable?button('new','Создать сессию'):'')+'</section>';
   const names=[...new Set(g.events.map(e=>e.player))];
   const rows=names.map(n=>({n,events:g.events.filter(e=>e.player===n)})).sort((a,b)=>Number(active(b.events))-Number(active(a.events)));
   const cards=rows.map(({n,events})=>{
@@ -315,24 +331,29 @@ function draw(){
     const controls=live
       ? button('buy','Докуп',n)+button('exit','Выход',n)
       : button('back','Вернуть за стол',n);
-    const displayName=viewer?esc(n):'<button class="player-name" data-act="rename" data-who="'+esc(n)+'" aria-label="Изменить имя: '+esc(n)+'">'+esc(n)+' <span aria-hidden="true">✎</span></button>';
-    return '<article class="card"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+total+'</div>'+(viewer?'':'<div class="actions">'+controls+'</div>')+'</article>';
+    const displayName=!editable?esc(n):'<button class="player-name" data-act="rename" data-who="'+esc(n)+'" aria-label="Изменить имя: '+esc(n)+'">'+esc(n)+' <span aria-hidden="true">✎</span></button>';
+    return '<article class="card"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+total+'</div>'+(editable?'<div class="actions">'+controls+'</div>':'')+'</article>';
   }).join('');
   const journal=g.events.map((e,index)=>{
-    const remove=!viewer && e.type==='buy' ? '<button class="icon-remove" data-act="remove-buy" data-who="'+index+'" aria-label="Удалить докуп" title="Удалить докуп">×</button>' : '';
+    const remove=editable && e.type==='buy' ? '<button class="icon-remove" data-act="remove-buy" data-who="'+index+'" aria-label="Удалить докуп" title="Удалить докуп">×</button>' : '';
     return '<div class="entry"><div><strong>'+esc(e.player)+'</strong><small>'+types[e.type]+' · '+date(e.time)+'</small></div><b>'+(e.type==='exit'?'−':'+')+money(e.amount)+'</b>'+remove+'</div>';
   }).reverse().join('');
   const left=balance(g.events), live=rows.filter(r=>active(r.events)).length;
-  return '<div class="row"><div><small>'+date(g.time)+'</small><h1>'+esc(g.name)+'</h1></div>'+button('new','Новая сессия')+'</div><section class="felt"><span>Сейчас в игре</span><b>'+money(left)+'</b><p>Внесено '+money(sum(g.events,false))+' · Выплачено '+money(sum(g.events,true))+'</p></section>'+(names.length&&!live?'<p><strong>'+(left===0?'Стол сошёлся.':'Расхождение '+money(left)+'. Проверь взносы и выплаты.')+'</strong></p>':'')+(names.length && !live && left===0 ? settlement(rows) : '')+'<section><div class="row"><h2>Игроки · '+live+' за столом</h2>'+button('join','Добавить игрока','','primary')+'</div>'+(cards||'<p class="empty">Добавь первого игрока и его взнос.</p>')+'</section><section><div class="row"><h2>Журнал</h2>'+(journal?button('undo','Отменить последнюю'):'')+'</div>'+(journal?'<div class="journal-list">'+journal+'</div>':'<p class="empty">Здесь появятся входы, докупы и выходы.</p>')+'</section>';
+  return '<div class="row"><div><small>'+date(g.time)+'</small><h1>'+esc(g.name)+'</h1></div>'+(editable?button('new','Новая сессия'):'')+'</div><section class="felt"><span>Сейчас в игре</span><b>'+money(left)+'</b><p>Внесено '+money(sum(g.events,false))+' · Выплачено '+money(sum(g.events,true))+'</p></section>'+(names.length&&!live?'<p><strong>'+(left===0?'Стол сошёлся.':'Расхождение '+money(left)+'. Проверь взносы и выплаты.')+'</strong></p>':'')+(names.length && !live && left===0 ? settlement(rows) : '')+'<section><div class="row"><h2>Игроки · '+live+' за столом</h2>'+(editable?button('join','Добавить игрока','','primary'):'')+'</div>'+(cards||'<p class="empty">Добавь первого игрока и его взнос.</p>')+'</section><section><div class="row"><h2>Журнал</h2>'+(editable&&journal?button('undo','Отменить последнюю'):'')+'</div>'+(journal?'<div class="journal-list">'+journal+'</div>':'<p class="empty">Здесь появятся входы, докупы и выходы.</p>')+'</section>';
 }
 
 function render(){
   $('app').innerHTML=draw();
-  if(viewer){
+  if(singleView){
     document.querySelector('nav').hidden=true;
     $('app').querySelectorAll('button').forEach(b=>b.remove());
   }else if(online){
-    $('app').insertAdjacentHTML('beforeend','<div class="actions">'+(current()&&view==='table'?button('share','Ссылка для игроков'):'')+button('host','Личная ссылка ведущего')+'</div>');
+    document.querySelector('nav').hidden=false;
+    if(canEdit()){
+      $('app').insertAdjacentHTML('beforeend','<div class="actions">'+(current()&&view==='table'?button('share','Ссылка для игроков'):'')+button('logout','Выйти на устройстве')+'</div>');
+    }else{
+      $('app').insertAdjacentHTML('beforeend','<div class="actions">'+button('login','Войти как ведущий','','primary')+'</div>');
+    }
   }
   document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.act===view?'page':'false'));
 }
@@ -352,14 +373,38 @@ async function record(type,player,amount){
 }
 async function act(a,who){
   const g=current();
-  if(viewer)return;
-  if(a==='host'||a==='share')return showLink(a);
+  if(singleView)return;
   if(a==='month'){ratingMonth=who;render();return}
   if(a==='history'||a==='table'||a==='rating'||a==='open'){
     view = a==='open' ? 'table' : a;
     if(a==='open') selected=who;
     render();window.scrollTo(0,0);return;
   }
+  if(a==='login'){
+    modal('Вход ведущего','<p class="sub">Введи PIN-код, чтобы записывать игры и докупы с этого устройства.</p><label>PIN-код<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required maxlength="32"></label>',async f=>{
+      const pin=String(f.get('pin')||'').trim();
+      if(!pin)throw Error('Введи PIN-код.');
+      const r=await request('/club/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
+      const body=await r.json().catch(()=>({}));
+      if(!r.ok)throw Error(body.error||'Неверный PIN-код.');
+      credential=body.token;
+      localStorage.setItem(ownerKey,credential);
+      rev=-1;ready=false;
+      await pull();
+      notify('Вход ведущего выполнен');
+    });
+    $('form').querySelector('.primary').textContent='Войти';
+    return;
+  }
+  if(a==='logout'){
+    localStorage.removeItem(ownerKey);
+    credential='';rev=-1;shares={};ready=false;
+    await pull();
+    notify('Режим просмотра');
+    return;
+  }
+  if(!canEdit())return;
+  if(a==='host'||a==='share')return showLink(a);
   if(a==='new')return modal('Новая сессия',field('name','Название','Игра '+(games.length+1))+field('unit','Обычный докуп, ₽',500,true),async f=>{
     const name=f.get('name').trim(),unit=Number(f.get('unit'));if(!name||!amountOK(unit,1))throw Error('Проверь название и сумму.');
     const game={id:id(),name,unit,time:new Date().toISOString(),events:[]};
