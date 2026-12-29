@@ -83,11 +83,12 @@ let games=[], players=[], selected, view='table', ratingMonth='all', onSubmit, t
 const current = () => games.find(g=>g.id===selected);
 const button=(action,label,who='',cls='')=>'<button class="'+cls+'" data-act="'+action+'" data-who="'+esc(who)+'">'+esc(label)+'</button>';
 function notify(message){$('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3200)}
-const api='https://poker.178-212-15-91.sslip.io';
+const sameOrigin=location.hostname==='poker.videoknigi.shop';
+const api=sameOrigin?'/api':'https://poker.178-212-15-91.sslip.io';
 const fragment=new URLSearchParams(location.hash.slice(1));
 const singleView=fragment.has('view');
 const ownerKey='poker-v2-owner';
-const online=location.hostname.endsWith('github.io');
+const online=sameOrigin||location.hostname.endsWith('github.io');
 let credential='', rev=-1, shares={}, working=false, ready=false;
 const canEdit = () => !online || (!singleView && Boolean(credential));
 const queueKey=()=> 'poker-v2-pending-'+credential;
@@ -143,13 +144,30 @@ async function pull(){
 async function deliver(pending){
   const r=await request('/owner',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(pending)});
   if(!r.ok && r.status!==409 && r.status!==400 && r.status!==413)throw Error('Ждём подтверждения сервера');
+  if(r.ok){
+    const body=await r.json().catch(()=>null);
+    if(JSON.parse(localStorage.getItem(queueKey())||'null')?.op===pending.op)localStorage.removeItem(queueKey());
+    if(body && typeof body.rev==='number' && Array.isArray(body.games) && valid(body.games)){
+      games=body.games;
+      players=mergeRoster(body.games, body.players);
+      rev=body.rev;
+      shares=body.shares||shares;
+      if(!current())selected=games.at(-1)?.id;
+      ready=true;
+      status('Сохранено на сервере');
+      render();
+      return;
+    }
+    await pull();
+    return;
+  }
   await pull();
   if(JSON.parse(localStorage.getItem(queueKey())||'null')?.op===pending.op)localStorage.removeItem(queueKey());
   if(r.status===409)throw Error('Стол изменился на другом устройстве. Проверь журнал и повтори действие.');
-  if(!r.ok)throw Error('Запись отклонена. Проверь данные и размер истории.');
+  throw Error('Запись отклонена. Проверь данные и размер истории.');
 }
 async function sync(){
-  if(working)return;
+  if(working || document.hidden)return;
   working=true;
   try{
     const pending=canEdit() && JSON.parse(localStorage.getItem(queueKey())||'null');
@@ -166,7 +184,10 @@ async function save(nextGames, nextPlayers=players){
   }
   if(!canEdit() || !ready || working || localStorage.getItem(queueKey()))throw Error('Дождись синхронизации.');
   const pending={op:crypto.randomUUID(),rev,games:nextGames,players:mergedPlayers};
-  localStorage.setItem(queueKey(),JSON.stringify(pending));working=true;status('Сохраняем…');
+  localStorage.setItem(queueKey(),JSON.stringify(pending));
+  games=nextGames;players=mergedPlayers;
+  render();
+  working=true;status('Сохраняем…');
   try{await deliver(pending)}
   catch(err){
     if(localStorage.getItem(queueKey())){
@@ -524,7 +545,7 @@ $('file').onchange=async e=>{
 if(online){
   $('app').textContent='Подключаемся к игре…';
   try{
-    initialise();sync();setInterval(sync,3000);
+    initialise();sync();setInterval(sync,4000);
     window.addEventListener('online',sync);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
   }catch(err){status(err.message)}

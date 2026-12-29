@@ -1,19 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <radialGradient id="felt" cx="50%" cy="35%" r="70%">
-      <stop offset="0%" stop-color="#225B4C"/>
-      <stop offset="100%" stop-color="#0D2921"/>
+    <radialGradient id="bgB" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#1E5243"/>
+      <stop offset="100%" stop-color="#0B211B"/>
     </radialGradient>
-    <linearGradient id="gold" x1="10%" y1="5%" x2="90%" y2="95%">
-      <stop offset="0%" stop-color="#FBF0D5"/>
-      <stop offset="48%" stop-color="#E5B96B"/>
-      <stop offset="100%" stop-color="#B67F2A"/>
+    <radialGradient id="chipB" cx="40%" cy="32%" r="70%">
+      <stop offset="0%" stop-color="#C93B2B"/>
+      <stop offset="65%" stop-color="#962318"/>
+      <stop offset="100%" stop-color="#6B140C"/>
+    </radialGradient>
+    <linearGradient id="goldB" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FBE8B8"/>
+      <stop offset="50%" stop-color="#E1AF57"/>
+      <stop offset="100%" stop-color="#B07A22"/>
     </linearGradient>
+    <filter id="shB" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#04100C" flood-opacity="0.6"/>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#felt)"/>
-  <rect x="44" y="44" width="424" height="424" rx="76" fill="none" stroke="url(#gold)" stroke-width="6" opacity="0.75"/>
-  <rect x="62" y="62" width="388" height="388" rx="62" fill="none" stroke="#E8C078" stroke-width="2" opacity="0.3"/>
-  <circle cx="102" cy="102" r="9" fill="#E8C078" opacity="0.85"/>
-  <circle cx="410" cy="410" r="9" fill="#E8C078" opacity="0.85"/>
-  <path fill="url(#gold)" d="M256 112 C256 112 144 212 144 280 C144 328 180 356 218 356 C233 356 244 350 250 341 C246 369 231 389 202 402 L310 402 C281 389 266 369 262 341 C268 350 279 356 294 356 C332 356 368 328 368 280 C368 212 256 112 256 112 Z"/>
+  <rect width="512" height="512" rx="112" fill="url(#bgB)"/>
+  <g filter="url(#shB)">
+    <circle cx="256" cy="256" r="196" fill="url(#chipB)"/>
+    <circle cx="256" cy="256" r="176" fill="none" stroke="#FAF5E8" stroke-width="34" stroke-dasharray="52 86.23" stroke-dashoffset="26"/>
+    <circle cx="256" cy="256" r="196" fill="none" stroke="url(#goldB)" stroke-width="6"/>
+    <circle cx="256" cy="256" r="144" fill="#122B24" stroke="url(#goldB)" stroke-width="6"/>
+    <circle cx="256" cy="256" r="128" fill="none" stroke="#E8C078" stroke-width="2" stroke-dasharray="6 8" opacity="0.65"/>
+  </g>
+  <path fill="url(#goldB)" d="M256 156 C256 156 178 228 178 276 C178 310 204 331 230 331 C241 331 249 327 253 320 C250 340 239 354 218 364 L294 364 C273 354 262 340 259 320 C263 327 271 331 282 331 C308 331 334 310 334 276 C334 228 256 156 256 156 Z"/>
 </svg>

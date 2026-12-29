@@ -1,19 +1,19 @@
 'use strict';
 
 // Повышай номер версии при каждой выкладке, чтобы телефон подтягивал свежую версию.
-const CACHE_VERSION = 'domashniy-stol-v3';
+const CACHE_VERSION = 'domashniy-stol-v4';
 
 const ASSETS = [
   './',
   './index.html',
   './style.css?v=8',
-  './app.js?v=11',
-  './manifest.webmanifest',
-  './icons/icon.svg',
-  './icons/favicon-32.png',
-  './icons/apple-touch-icon.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
+  './app.js?v=12',
+  './manifest.webmanifest?v=2',
+  './icons/icon.svg?v=2',
+  './icons/favicon-32.png?v=2',
+  './icons/apple-touch-icon.png?v=2',
+  './icons/icon-192.png?v=2',
+  './icons/icon-512.png?v=2'
 ];
 
 self.addEventListener('install', event => {
@@ -37,8 +37,8 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // API на Гермесе и внешние запросы всегда идут в сеть напрямую.
-  if (url.origin !== self.location.origin) return;
+  // API (/api/*) и внешние запросы всегда идут в сеть напрямую.
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(
