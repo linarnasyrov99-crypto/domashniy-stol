@@ -1,13 +1,13 @@
 'use strict';
 
 // Повышай номер версии при каждой выкладке, чтобы телефон подтягивал свежую версию.
-const CACHE_VERSION = 'domashniy-stol-v5';
+const CACHE_VERSION = 'domashniy-stol-v6';
 
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=8',
-  './app.js?v=13',
+  './style.css?v=9',
+  './app.js?v=14',
   './manifest.webmanifest?v=2',
   './icons/icon.svg?v=2',
   './icons/favicon-32.png?v=2',

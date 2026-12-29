@@ -347,8 +347,11 @@ function draw(){
   const cards=rows.map(({n,events})=>{
     const live=active(events),result=-balance(events);
     const paid=sum(events,true);
-    const summary=(live?'':'Вышел · ')+'Внесено '+money(sum(events,false))+(paid?' · Выплачено '+money(paid):'');
-    const total=live?'':'<strong class="'+(result<0?'neg':'pos')+'">Итог '+(result>0?'+':'')+money(result)+'</strong>';
+    const totalIn=sum(events,false);
+    const summary=live
+      ? 'Внесено '+money(totalIn)
+      : (paid ? 'Внёс '+money(totalIn)+' · Забрал '+money(paid) : 'Внёс '+money(totalIn)+' · Вышел в 0');
+    const total=live?'':'<strong class="'+(result>0?'pos':result<0?'neg':'zero')+'">'+signedMoney(result)+'</strong>';
     const controls=live
       ? button('buy','Докуп',n)+button('exit','Выход',n)
       : button('back','Вернуть за стол',n);
