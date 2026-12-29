@@ -309,6 +309,36 @@ section {
   text-overflow: ellipsis;
 }
 
+.card-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.icon-back {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.icon-back:hover {
+  color: var(--felt);
+  border-color: var(--felt);
+  background: #e9f3ee;
+}
+
 .sub,
 small {
   display: block;

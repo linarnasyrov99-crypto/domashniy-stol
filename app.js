@@ -352,11 +352,11 @@ function draw(){
       ? 'Внесено '+money(totalIn)
       : (paid ? 'Внёс '+money(totalIn)+' · Забрал '+money(paid) : 'Внёс '+money(totalIn)+' · Вышел в 0');
     const total=live?'':'<strong class="'+(result>0?'pos':result<0?'neg':'zero')+'">'+signedMoney(result)+'</strong>';
-    const controls=live
-      ? button('buy','Докуп',n)+button('exit','Выход',n)
-      : button('back','Вернуть за стол',n);
+    const backBtn=!live && editable ? '<button class="icon-back" data-act="back" data-who="'+esc(n)+'" aria-label="Вернуть за стол: '+esc(n)+'" title="Вернуть за стол">↺</button>' : '';
+    const controls=live ? button('buy','Докуп',n)+button('exit','Выход',n) : '';
     const displayName=!editable?esc(n):'<button class="player-name" data-act="rename" data-who="'+esc(n)+'" aria-label="Изменить имя: '+esc(n)+'">'+esc(n)+' <span aria-hidden="true">✎</span></button>';
-    return '<article class="card"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+total+'</div>'+(editable?'<div class="actions">'+controls+'</div>':'')+'</article>';
+    const rightSide=live ? '' : '<div class="card-right">'+total+backBtn+'</div>';
+    return '<article class="card"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+rightSide+'</div>'+(editable && controls?'<div class="actions">'+controls+'</div>':'')+'</article>';
   }).join('');
   const journal=g.events.map((e,index)=>{
     const remove=editable && e.type==='buy' ? '<button class="icon-remove" data-act="remove-buy" data-who="'+index+'" aria-label="Удалить докуп" title="Удалить докуп">×</button>' : '';
