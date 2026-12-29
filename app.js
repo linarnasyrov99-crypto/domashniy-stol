@@ -402,12 +402,12 @@ async function act(a,who){
     render();window.scrollTo(0,0);return;
   }
   if(a==='login'){
-    modal('Вход ведущего','<p class="sub">Введи PIN-код, чтобы записывать игры и докупы с этого устройства.</p><label>PIN-код<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required maxlength="32"></label>',async f=>{
+    modal('Вход ведущего','<p class="sub">Введи пароль один раз — телефон запомнит вход, и можно будет записывать игры и докупы.</p><label>Пароль ведущего<input name="pin" type="password" autocapitalize="off" autocorrect="off" autocomplete="current-password" required maxlength="64"></label>',async f=>{
       const pin=String(f.get('pin')||'').trim();
-      if(!pin)throw Error('Введи PIN-код.');
+      if(!pin)throw Error('Введи пароль.');
       const r=await request('/club/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
       const body=await r.json().catch(()=>({}));
-      if(!r.ok)throw Error(body.error||'Неверный PIN-код.');
+      if(!r.ok)throw Error(body.error||'Неверный пароль.');
       credential=body.token;
       localStorage.setItem(ownerKey,credential);
       rev=-1;ready=false;
