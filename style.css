@@ -39,6 +39,7 @@ header {
   background: linear-gradient(180deg, #13372d 0%, var(--felt-dark) 100%);
   color: #fff;
   border-bottom: 1px solid rgba(232, 192, 120, 0.24);
+  padding-top: env(safe-area-inset-top, 0px);
   position: sticky;
   top: 0;
   z-index: 10;
