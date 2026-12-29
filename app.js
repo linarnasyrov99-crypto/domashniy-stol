@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const key = 'home-poker-ledger-v1';
 const rosterKey = 'home-poker-players-v1';
+const settledPrefix = 'poker-settled-v1-';
 const money = n => n.toLocaleString('ru-RU') + ' ₽';
 const signedMoney = n => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('ru-RU') + ' ₽';
 const date = t => new Date(t).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -79,16 +80,31 @@ function mergeRoster(gamesList, rosterList){
   return out.sort((a,b)=>a.name.localeCompare(b.name,'ru'));
 }
 
-let games=[], players=[], selected, view='table', ratingMonth='all', onSubmit, timer;
-const current = () => games.find(g=>g.id===selected);
-const button=(action,label,who='',cls='')=>'<button class="'+cls+'" data-act="'+action+'" data-who="'+esc(who)+'">'+esc(label)+'</button>';
-function notify(message){$('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3200)}
+// Local settlement checkmarks per game
+function getSettled(gameId){
+  try { return new Set(JSON.parse(localStorage.getItem(settledPrefix + gameId) || '[]')); }
+  catch { return new Set(); }
+}
+function toggleSettled(gameId, keyStr){
+  const set = getSettled(gameId);
+  if(set.has(keyStr)) set.delete(keyStr); else set.add(keyStr);
+  try { localStorage.setItem(settledPrefix + gameId, JSON.stringify([...set])); } catch {}
+}
+
 const sameOrigin=location.hostname==='poker.videoknigi.shop';
 const api=sameOrigin?'/api':'https://poker.178-212-15-91.sslip.io';
 const fragment=new URLSearchParams(location.hash.slice(1));
 const singleView=fragment.has('view');
+const startRating=!singleView && (location.pathname.replace(/\/+$/,'').endsWith('/rating') || location.hash==='#rating');
 const ownerKey='poker-v2-owner';
 const online=sameOrigin||location.hostname.endsWith('github.io');
+
+let games=[], players=[], selected, view=startRating?'rating':'table', lastView=view, ratingMonth='all', onSubmit, timer;
+let lastBankGameId=null, lastBankValue=null, bankDelta=0, bankDeltaTimer=null, bankAnimFrame=null;
+
+const current = () => games.find(g=>g.id===selected);
+const button=(action,label,who='',cls='')=>'<button class="'+cls+'" data-act="'+action+'" data-who="'+esc(who)+'">'+esc(label)+'</button>';
+function notify(message){$('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3200)}
 let credential='', rev=-1, shares={}, working=false, ready=false;
 const canEdit = () => !online || (!singleView && Boolean(credential));
 const queueKey=()=> 'poker-v2-pending-'+credential;
@@ -119,7 +135,6 @@ async function pull(){
   const r=await request(path);
   if(!r.ok)throw Error(singleView&&r.status===404?'Игра по этой ссылке не найдена.':'Сервер временно недоступен.');
   const data=await r.json();
-  // Auto-heal old devices that had an empty auto-generated owner token before club mode.
   if(path==='/owner' && data.role==='other' && (!data.games || !data.games.length)){
     localStorage.removeItem(ownerKey);
     credential='';rev=-1;shares={};
@@ -200,16 +215,16 @@ async function save(nextGames, nextPlayers=players){
 function showLink(kind){
   const value=kind==='share'?shares[selected]:credential;
   if(!value)return notify('Дождись подтверждения сервера.');
-  const link=new URL(location.href);
+  const link=new URL(location.origin + (sameOrigin?'/':location.pathname));
   link.hash=(kind==='share'?'view=':'host=')+value;
   modal(kind==='share'?'Ссылка для игроков':'Личная ссылка ведущего',
-    '<p>'+(kind==='share'?'По ссылке видна только эта игра.':'Сохрани для входа с другого устройства. По ней можно изменять все твои игры.')+'</p><label>Ссылка<input readonly id="shareURL" value="'+esc(link.href)+'"></label>',async()=>{
+    '<p class="sub">'+(kind==='share'?'По ссылке видна только эта игра.':'Сохрани для входа с другого устройства. По ней можно изменять все твои игры.')+'</p><label>Ссылка<input readonly id="shareURL" value="'+esc(link.href)+'"></label>',async()=>{
       await navigator.clipboard.writeText(link.href);notify('Ссылка скопирована');
     });
   $('form').querySelector('.primary').textContent='Скопировать';
   $('shareURL').select();
 }
-// Within a balanced group of k players, k-1 direct payments always suffice.
+
 function minimumTransfers(playersList){
   const amounts=playersList.map(p=>p.net);
   const memo=new Map();
@@ -244,11 +259,26 @@ function minimumTransfers(playersList){
   search([]);
   return best;
 }
-function settlement(rows){
+
+function settlement(gameId, rows){
   const payments=minimumTransfers(rows.map(({n,events})=>({name:n,net:-balance(events)})));
-  const lines=payments.map(p=>'<div class="entry"><span><strong>'+esc(p.from)+'</strong> → '+esc(p.to)+'</span><b>'+money(p.amount)+'</b></div>').join('');
-  return '<section class="settlement"><h2>Кто кому переводит</h2>'+
-    (lines?'<small>Минимум платежей — '+payments.length+'</small>'+lines:'<p>Все вышли в ноль. Переводов нет.</p>')+'</section>';
+  if(!payments.length){
+    return '<section class="settlement"><div class="settlement-head"><h2>Кто кому переводит</h2><span class="settle-badge all-done">Все в нуле ✓</span></div><p class="sub">Переводов нет.</p></section>';
+  }
+  const doneSet = getSettled(gameId);
+  const doneCount = payments.filter(p => doneSet.has(p.from+'->'+p.to+':'+p.amount)).length;
+  const allDone = doneCount === payments.length;
+  const badgeText = allDone ? 'Все расчёты закрыты ✓' : (doneCount ? doneCount+' из '+payments.length+' закрыто' : 'Минимум '+payments.length);
+  const lines = payments.map(p => {
+    const k = p.from+'->'+p.to+':'+p.amount;
+    const isDone = doneSet.has(k);
+    return '<button type="button" class="settle-row'+(isDone?' done':'')+'" data-act="toggle-settle" data-who="'+esc(k)+'">'
+      + '<span class="settle-check">'+(isDone?'✓':'')+'</span>'
+      + '<span class="settle-text"><strong>'+esc(p.from)+'</strong> → '+esc(p.to)+'</span>'
+      + '<b>'+money(p.amount)+'</b>'
+      + '</button>';
+  }).join('');
+  return '<section class="settlement"><div class="settlement-head"><h2>Кто кому переводит</h2><span class="settle-badge'+(allDone?' all-done':'')+'">'+esc(badgeText)+'</span></div>'+lines+'</section>';
 }
 
 function drawRating(){
@@ -292,15 +322,18 @@ function drawRating(){
 
   const ranked = [...stats.values()].sort((a,b)=> b.net - a.net || b.games - a.games || a.name.localeCompare(b.name,'ru'));
   const leader = ranked.find(r=>r.net > 0);
+  const maxAbs = Math.max(1, ...ranked.map(r => Math.abs(r.net)));
 
   const monthChips = ['all', ...months].map(ym =>
     '<button class="chip'+(ratingMonth===ym?' active':'')+'" data-act="month" data-who="'+esc(ym)+'" aria-pressed="'+(ratingMonth===ym)+'">'+esc(monthLabel(ym))+'</button>'
   ).join('');
 
   const summaryHtml = '<section class="felt summary">'
-    + '<span>'+esc(monthLabel(ratingMonth))+'</span>'
+    + '<div class="felt-head"><span class="felt-label">'+esc(monthLabel(ratingMonth))+'</span>'
+    + (leader ? '<span class="bank-delta gold">Лидер · '+esc(leader.name)+'</span>' : '')
+    + '</div>'
     + '<b>'+esc(plural(countedGames, 'игра', 'игры', 'игр'))+'</b>'
-    + '<p>Оборот '+money(totalInAll)+(leader ? ' · Лидер: '+esc(leader.name)+' ('+signedMoney(leader.net)+')' : '')+'</p>'
+    + '<p>Оборот '+money(totalInAll)+(leader ? ' · Макс. плюс '+signedMoney(leader.net) : '')+'</p>'
     + '</section>';
 
   const liveNote = ongoingGames
@@ -311,10 +344,19 @@ function drawRating(){
     ? '<div class="rating-list">' + ranked.map((r, i) => {
         const cls = r.net > 0 ? 'pos' : r.net < 0 ? 'neg' : 'zero';
         const rankCls = i < 3 && r.net > 0 ? 'rank top' : 'rank';
+        const pct = Math.max(r.net === 0 ? 0 : 3, Math.round((Math.abs(r.net) / maxAbs) * 50));
+        const fill = r.net > 0
+          ? '<span class="bar-fill-pos" style="width:'+pct+'%"></span>'
+          : r.net < 0
+            ? '<span class="bar-fill-neg" style="width:'+pct+'%"></span>'
+            : '';
         return '<div class="rating-row">'
+          + '<div class="rating-top">'
           + '<span class="'+rankCls+'">'+(i+1)+'</span>'
           + '<div class="rating-info"><strong>'+esc(r.name)+'</strong><small>'+esc(plural(r.games,'игра','игры','игр'))+' · внесено '+money(r.totalIn)+(r.wins?' · '+r.wins+' в плюсе':'')+'</small></div>'
           + '<strong class="'+cls+'">'+signedMoney(r.net)+'</strong>'
+          + '</div>'
+          + '<div class="bar-wrap"><span class="bar-zero"></span>'+fill+'</div>'
           + '</div>';
       }).join('') + '</div>'
     : '<p class="empty">За этот период пока нет завершённых результатов.</p>';
@@ -327,7 +369,7 @@ function drawRating(){
       ).join('') + '</div>'
     : '<p class="empty">Постоянных игроков пока нет.</p>';
 
-  return '<div class="row"><h1>Рейтинг</h1></div>'
+  return '<div class="row"><h1>Рейтинг</h1>'+button('copy-rating-link','Ссылка')+'</div>'
     + '<div class="filter-bar" role="group" aria-label="Фильтр по месяцам">'+monthChips+'</div>'
     + summaryHtml
     + liveNote
@@ -338,10 +380,10 @@ function drawRating(){
 function draw(){
   const editable = canEdit();
   if(view==='rating') return drawRating();
-  if(view==='history') return '<div class="row"><h1>История игр</h1>'+(editable?button('new','Новая сессия'):'')+'</div><section>'+(games.length?[...games].reverse().map(s=>'<div class="entry"><div><strong>'+esc(s.name)+'</strong><small>'+date(s.time)+' · Внесено '+money(sum(s.events,false))+'</small></div>'+button('open','Открыть',s.id)+'</div>').join(''):'<p>Здесь появятся сыгранные сессии.</p>')+'</section>'+(editable?'<section class="backups"><h2>Копия истории</h2><div class="actions">'+button('export','Скачать копию данных')+button('import','Загрузить копию')+'</div></section>':'');
+  if(view==='history') return '<div class="row"><h1>История игр</h1>'+(editable?button('new','Новая сессия'):'')+'</div><section>'+(games.length?'<div class="history-list">'+[...games].reverse().map(s=>'<div class="entry"><div><strong>'+esc(s.name)+'</strong><small>'+date(s.time)+' · Внесено '+money(sum(s.events,false))+'</small></div>'+button('open','Открыть',s.id)+'</div>').join('')+'</div>':'<p class="empty">Здесь появятся сыгранные сессии.</p>')+'</section>'+(editable?'<section class="backups"><h2>Копия истории</h2><div class="actions">'+button('export','Скачать копию данных')+button('import','Загрузить копию')+'</div></section>':'');
 
   const g=current();
-  if(!g)return '<section class="felt empty"><h1>Домашняя игра</h1><p>Создай сессию, чтобы записывать взносы и считать фишки за столом.</p>'+(editable?button('new','Создать сессию'):'')+'</section>';
+  if(!g)return '<section class="felt empty"><h1>Домашняя игра</h1><p>Создай сессию, чтобы записывать взносы и считать фишки за столом.</p>'+(editable?button('new','Создать сессию','','primary'):'')+'</section>';
   const names=[...new Set(g.events.map(e=>e.player))];
   const rows=names.map(n=>({n,events:g.events.filter(e=>e.player===n)})).sort((a,b)=>Number(active(b.events))-Number(active(a.events)));
   const cards=rows.map(({n,events})=>{
@@ -356,21 +398,81 @@ function draw(){
     const controls=live ? button('buy','Докуп',n)+button('exit','Выход',n) : '';
     const displayName=!editable?esc(n):'<button class="player-name" data-act="rename" data-who="'+esc(n)+'" aria-label="Изменить имя: '+esc(n)+'">'+esc(n)+' <span aria-hidden="true">✎</span></button>';
     const rightSide=live ? '' : '<div class="card-right">'+total+backBtn+'</div>';
-    return '<article class="card"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+rightSide+'</div>'+(editable && controls?'<div class="actions">'+controls+'</div>':'')+'</article>';
+    return '<article class="card'+(live?' is-live':'')+'"><div class="row"><div><h3>'+displayName+'</h3><small>'+summary+'</small></div>'+rightSide+'</div>'+(editable && controls?'<div class="actions">'+controls+'</div>':'')+'</article>';
   }).join('');
   const journal=g.events.map((e,index)=>{
     const remove=editable && e.type==='buy' ? '<button class="icon-remove" data-act="remove-buy" data-who="'+index+'" aria-label="Удалить докуп" title="Удалить докуп">×</button>' : '';
     return '<div class="entry"><div><strong>'+esc(e.player)+'</strong><small>'+types[e.type]+' · '+date(e.time)+'</small></div><b>'+(e.type==='exit'?'−':'+')+money(e.amount)+'</b>'+remove+'</div>';
   }).reverse().join('');
   const left=balance(g.events), live=rows.filter(r=>active(r.events)).length;
-  return '<div class="row"><div><small>'+date(g.time)+'</small><h1>'+esc(g.name)+'</h1></div>'+(editable?button('new','Новая сессия'):'')+'</div><section class="felt"><span>Сейчас в игре</span><b>'+money(left)+'</b><p>Внесено '+money(sum(g.events,false))+' · Выплачено '+money(sum(g.events,true))+'</p></section>'+(names.length&&!live?'<p><strong>'+(left===0?'Стол сошёлся.':'Расхождение '+money(left)+'. Проверь взносы и выплаты.')+'</strong></p>':'')+(names.length && !live && left===0 ? settlement(rows) : '')+'<section><div class="row"><h2>Игроки · '+live+' за столом</h2>'+(editable?button('join','Добавить игрока','','primary'):'')+'</div>'+(cards||'<p class="empty">Добавь первого игрока и его взнос.</p>')+'</section><section><div class="row"><h2>Журнал</h2>'+(editable&&journal?button('undo','Отменить последнюю'):'')+'</div>'+(journal?'<div class="journal-list">'+journal+'</div>':'<p class="empty">Здесь появятся входы, докупы и выходы.</p>')+'</section>';
+  const deltaHtml = bankDelta
+    ? '<span class="bank-delta '+(bankDelta>0?'pos':'neg')+'">'+signedMoney(bankDelta)+'</span>'
+    : '';
+  return '<div class="row"><div><small>'+date(g.time)+'</small><h1>'+esc(g.name)+'</h1></div>'+(editable?button('new','Новая сессия'):'')+'</div>'
+    + '<section class="felt"><div class="felt-head"><span class="felt-label">Сейчас в игре</span>'+deltaHtml+'</div><b id="bank-val">'+money(left)+'</b><p>Внесено '+money(sum(g.events,false))+' · Выплачено '+money(sum(g.events,true))+'</p></section>'
+    + (names.length&&!live?'<p class="'+(left===0?'status-ok':'status-warn')+'">'+(left===0?'Стол сошёлся ✓':'Расхождение '+money(left)+'. Проверь взносы и выплаты.')+'</p>':'')
+    + (names.length && !live && left===0 ? settlement(g.id, rows) : '')
+    + '<section><div class="row"><h2>Игроки · '+live+' за столом</h2>'+(editable?button('join','+ Игрок','','primary'):'')+'</div>'+(cards?'<div class="players-list">'+cards+'</div>':'<p class="empty">Добавь первого игрока и его взнос.</p>')+'</section>'
+    + '<section><div class="row"><h2>Журнал</h2>'+(editable&&journal?button('undo','Отменить последнюю'):'')+'</div>'+(journal?'<div class="journal-list">'+journal+'</div>':'<p class="empty">Здесь появятся входы, докупы и выходы.</p>')+'</section>';
+}
+
+function updateNavPill(){
+  const nav = document.querySelector('nav');
+  const pill = nav?.querySelector('.nav-pill');
+  const activeBtn = nav?.querySelector('button[aria-current="page"]');
+  if(!pill || !activeBtn || nav.hidden){ if(pill) pill.style.opacity='0'; return; }
+  pill.style.width = activeBtn.offsetWidth + 'px';
+  pill.style.transform = 'translateX(' + activeBtn.offsetLeft + 'px)';
+  pill.style.opacity = '1';
+}
+
+function animateBank(from, to){
+  const el = $('bank-val');
+  if(!el || from === to) return;
+  if(bankAnimFrame) cancelAnimationFrame(bankAnimFrame);
+  const start = performance.now();
+  const dur = 350;
+  function step(now){
+    const t = Math.min(1, (now - start) / dur);
+    const eased = 1 - Math.pow(1 - t, 3);
+    el.textContent = money(Math.round(from + (to - from) * eased));
+    if(t < 1) bankAnimFrame = requestAnimationFrame(step);
+    else { el.textContent = money(to); bankAnimFrame = null; }
+  }
+  bankAnimFrame = requestAnimationFrame(step);
 }
 
 function render(){
+  const g = view==='table' ? current() : null;
+  const newBank = g ? balance(g.events) : null;
+  const sameGameBankChanged = Boolean(g && lastBankGameId === g.id && lastBankValue !== null && newBank !== lastBankValue);
+  const prevBank = lastBankValue;
+
+  if(sameGameBankChanged){
+    bankDelta = newBank - prevBank;
+    clearTimeout(bankDeltaTimer);
+    bankDeltaTimer = setTimeout(() => {
+      bankDelta = 0;
+      const badge = document.querySelector('.felt .bank-delta');
+      if(badge) badge.remove();
+    }, 2600);
+  } else if(g && lastBankGameId !== g.id){
+    bankDelta = 0;
+  }
+
+  const switchedView = view !== lastView;
+  lastView = view;
+
   $('app').innerHTML=draw();
+  if(switchedView){
+    $('app').classList.remove('view-enter');
+    void $('app').offsetWidth;
+    $('app').classList.add('view-enter');
+  }
+
   if(singleView){
     document.querySelector('nav').hidden=true;
-    $('app').querySelectorAll('button').forEach(b=>b.remove());
+    $('app').querySelectorAll('button:not(.settle-row)').forEach(b=>b.remove());
   }else if(online){
     document.querySelector('nav').hidden=false;
     if(canEdit()){
@@ -380,7 +482,14 @@ function render(){
     }
   }
   document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.act===view?'page':'false'));
+  updateNavPill();
+
+  if(sameGameBankChanged) animateBank(prevBank, newBank);
+  if(g){ lastBankGameId = g.id; lastBankValue = newBank; }
 }
+
+window.addEventListener('resize', updateNavPill);
+
 const field=(name,label,value='',numeric=false,min=1)=>'<label>'+label+'<input name="'+name+'" required '+(numeric?'type="number" inputmode="numeric" step="1" min="'+min+'" max="1000000000"':'maxlength="60"')+' value="'+esc(value)+'"></label>';
 function modal(title,html,run){
   $('form').querySelector('.primary').textContent='Сохранить';
@@ -397,11 +506,26 @@ async function record(type,player,amount){
 }
 async function act(a,who){
   const g=current();
+  if(a==='toggle-settle' && g){
+    toggleSettled(g.id, who);
+    render();
+    return;
+  }
   if(singleView)return;
+  if(a==='copy-rating-link'){
+    const url = sameOrigin ? (location.origin + '/rating') : (location.origin + location.pathname + '#rating');
+    try { await navigator.clipboard.writeText(url); notify('Ссылка на рейтинг скопирована'); }
+    catch { modal('Ссылка на рейтинг','<label>Скопируй ссылку<input readonly id="shareURL" value="'+esc(url)+'"></label>',()=>{}); $('shareURL').select(); }
+    return;
+  }
   if(a==='month'){ratingMonth=who;render();return}
   if(a==='history'||a==='table'||a==='rating'||a==='open'){
     view = a==='open' ? 'table' : a;
     if(a==='open') selected=who;
+    if(sameOrigin){
+      const nextPath = view==='rating' ? '/rating' : '/';
+      if(location.pathname !== nextPath) window.history.replaceState(null,'',nextPath);
+    }
     render();window.scrollTo(0,0);return;
   }
   if(a==='login'){
@@ -482,7 +606,7 @@ async function act(a,who){
     const index=Number(who);
     const event=g.events[index];
     if(event?.type!=='buy')return;
-    modal('Удалить докуп?','<p>'+esc(event.player)+' · '+money(event.amount)+'</p><p>'+date(event.time)+'</p>',async()=>{
+    modal('Удалить докуп?','<p>'+esc(event.player)+' · '+money(event.amount)+'</p><p class="sub">'+date(event.time)+'</p>',async()=>{
       if(current()!==g)throw Error('Игра изменилась. Открой журнал заново.');
       const events=g.events.filter((_,i)=>i!==index);
       await save(games.map(s=>s===g?{...g,events}:s), players);
@@ -530,6 +654,7 @@ document.addEventListener('click',async e=>{
 });
 $('form').onsubmit=async e=>{e.preventDefault();try{await onSubmit(new FormData(e.target));$('editor').close()}catch(err){$('error').textContent=err.message}};
 $('cancel').onclick=()=>$('editor').close();
+$('editor').addEventListener('click', e => { if(e.target === $('editor')) $('editor').close(); });
 $('file').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
   try{
