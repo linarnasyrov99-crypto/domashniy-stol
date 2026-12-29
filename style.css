@@ -991,9 +991,15 @@ input:not([hidden]) {
   section > .row button { white-space: nowrap; font-size: 13px; min-height: 38px; padding: 8px 12px; }
 }
 
-@media (max-width: 360px) {
-  .brand { font-size: 13.5px; }
-  nav button { padding: 6px 7px; font-size: 11.5px; }
+@media (max-width: 440px) {
+  .bar { width: min(100% - 20px, 760px); gap: 6px; }
+  .brand { font-size: 14px; gap: 6px; }
+  .brand .spade { width: 22px; height: 22px; font-size: 12px; }
+  nav button { padding: 6px 8px; font-size: 12px; }
+}
+
+@media (max-width: 350px) {
+  .bar { flex-wrap: wrap; justify-content: center; gap: 6px; padding: 8px 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
